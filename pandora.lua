@@ -9,7 +9,7 @@ local library = {
 	subs = {},
 	colored = {},
 	configuration = {
-		hideKeybind = Enum.KeyCode.RightShift,
+		hideKeybind = Enum.KeyCode.Insert,
 		smoothDragging = true,
 		dragSmoothness = 16,
 		customCursor = false,
@@ -89,7 +89,7 @@ library.subs.Wait, library.subs.wait, library.Wait = wait_check, wait_check, wai
 function library.IsGuiValid()
 	return __runscript
 end
-local lasthidebing = 0
+local lasthidebing = nil
 local temp = game:FindService("MarketplaceService") or game:GetService("MarketplaceService")
 local Marketplace = (temp and (cloneref and cloneref(temp))) or temp
 local resolvevararg, temp = nil
@@ -380,6 +380,7 @@ local keyHandler = {
 		[Enum.KeyCode.LeftAlt] = "LAlt",
 		[Enum.KeyCode.RightAlt] = "RAlt",
 		[Enum.KeyCode.CapsLock] = "CAPS",
+		[Enum.KeyCode.Insert] = "Insert",
 		[Enum.KeyCode.One] = "1",
 		[Enum.KeyCode.Two] = "2",
 		[Enum.KeyCode.Three] = "3",
