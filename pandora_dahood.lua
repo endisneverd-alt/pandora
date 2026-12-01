@@ -24,6 +24,7 @@ local Mouse       = LocalPlayer:GetMouse()
 -- CARREGAR PANDORA UI
 ---------------------------------------------------------------------
 local Pandora = loadstring(game:HttpGet("https://raw.githubusercontent.com/endisneverd-alt/pandora/main/pandora.lua"))()
+Pandora.configuration.hideKeybind = Enum.KeyCode.Insert
 
 ---------------------------------------------------------------------
 -- TABELA DE CONFIGURACOES (lida pela UI e pelo backend)
@@ -147,7 +148,7 @@ end
 ---------------------------------------------------------------------
 -- LOOP PRINCIPAL DO AIMBOT (RenderStepped = a cada frame)
 ---------------------------------------------------------------------
-RunService.RenderStepped:Connect(function()
+local aimbotConnection = RunService.RenderStepped:Connect(function()
     -- Atualizar circulo de FOV
     if fovCircle then
         fovCircle.Visible = Config.Aimbot_Enabled
@@ -199,7 +200,7 @@ end)
 ---------------------------------------------------------------------
 local triggerCooldown = false
 
-RunService.Heartbeat:Connect(function()
+local triggerConnection = RunService.Heartbeat:Connect(function()
     if not Config.Trigger_Enabled then return end
     if not localAlive() then return end
     if triggerCooldown then return end
@@ -523,6 +524,15 @@ local MiscSection = TabMisc:AddSection({
     Side = "left"
 })
 
+MiscSection:AddKeybind({
+    Name = "Menu Key",
+    Flag = "Menu_HideKey",
+    Location = Pandora.configuration,
+    LocationFlag = "hideKeybind",
+    Value = Pandora.configuration.hideKeybind or Enum.KeyCode.Insert,
+    CoreBinding = true
+})
+
 MiscSection:AddButton({
     Name = "Destruir Menu",
     Callback = function()
@@ -530,6 +540,16 @@ MiscSection:AddButton({
         Config.Aimbot_Enabled  = false
         Config.Trigger_Enabled = false
         Config.Melee_Reach     = 5
+
+        if aimbotConnection then
+            aimbotConnection:Disconnect()
+            aimbotConnection = nil
+        end
+
+        if triggerConnection then
+            triggerConnection:Disconnect()
+            triggerConnection = nil
+        end
 
         if reachConnection then
             reachConnection:Disconnect()
