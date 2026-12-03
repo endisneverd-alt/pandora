@@ -4,17 +4,19 @@
     
     Funcionalidades:
         Aimbot (Camera Lock com Smoothing e FOV)
-        Triggerbot (Auto-clique quando mira em inimigo)
+        Triggerbot (Disparo rapido ao passar a mira em inimigo)
         Melee Reach (Extensao de alcance de soco)
+        Auto Buy Full Armor (Compra silenciosa ao passar na armor)
 ]]
 
 ---------------------------------------------------------------------
 -- SERVICES
 ---------------------------------------------------------------------
-local Players         = game:GetService("Players")
-local RunService      = game:GetService("RunService")
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local StarterGui      = game:GetService("StarterGui")
+local GuiService       = game:GetService("GuiService")
+local StarterGui       = game:GetService("StarterGui")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera      = workspace.CurrentCamera
@@ -40,11 +42,14 @@ local Config = {
 
     -- Triggerbot
     Trigger_Enabled   = false,
-    Trigger_Delay     = 50,
+    Trigger_Delay     = 0,
     Trigger_HoldKey   = nil,
 
     -- Melee
     Melee_Reach       = 5,
+
+    -- Misc
+    Misc_AutoBuyArmor = false,
 }
 
 ---------------------------------------------------------------------
@@ -102,12 +107,16 @@ local function isEnemy(player)
     if not player.Character then return false end
     if not isAlive(player.Character) then return false end
 
-    -- Da Hood: Checa se o personagem esta "knocked" (caido)
+    -- Da Hood: Checa se o personagem esta "knocked" (caido) ou morto
     local knocked = player.Character:FindFirstChild("BodyEffects")
     if knocked then
-        local ko = knocked:FindFirstChild("KO")
+        local ko = knocked:FindFirstChild("KO") or knocked:FindFirstChild("K.O")
         if ko and ko:IsA("BoolValue") and ko.Value == true then
             return false -- esta caido, ignorar
+        end
+        local dead = knocked:FindFirstChild("Dead")
+        if dead and dead:IsA("BoolValue") and dead.Value == true then
+            return false
         end
     end
 
@@ -196,14 +205,50 @@ local aimbotConnection = RunService.RenderStepped:Connect(function()
 end)
 
 ---------------------------------------------------------------------
--- LOOP DO TRIGGERBOT
+-- LOOP DO TRIGGERBOT (RenderStepped + GetMouseLocation + 0ms overhead)
 ---------------------------------------------------------------------
-local triggerCooldown = false
+local lastTriggerShot = 0
+local isTriggerClicking = false
+local triggerRayParams = RaycastParams.new()
+triggerRayParams.FilterType = Enum.RaycastFilterType.Exclude
+triggerRayParams.IgnoreWater = true
 
-local triggerConnection = RunService.Heartbeat:Connect(function()
+local function isMouseOverMenu()
+    local main = Pandora.MainFrame
+    if not main or not main.Visible then return false end
+    local m = UserInputService:GetMouseLocation()
+    local inset = GuiService:GetGuiInset()
+    local mx, my = m.X - inset.X, m.Y - inset.Y
+    local pos, size = main.AbsolutePosition, main.AbsoluteSize
+    return mx >= pos.X and mx <= (pos.X + size.X) and my >= pos.Y and my <= (pos.Y + size.Y)
+end
+
+local function fireTriggerClick()
+    if mouse1press and mouse1release then
+        isTriggerClicking = true
+        mouse1press()
+        task.spawn(function()
+            RunService.RenderStepped:Wait()
+            mouse1release()
+            isTriggerClicking = false
+        end)
+    elseif mouse1click then
+        mouse1click()
+    elseif Input and Input.MouseButton1Click then
+        Input.MouseButton1Click()
+    end
+end
+
+local triggerConnection = RunService.RenderStepped:Connect(function()
     if not Config.Trigger_Enabled then return end
+    if isTriggerClicking then return end
     if not localAlive() then return end
-    if triggerCooldown then return end
+    if isMouseOverMenu() then return end
+
+    local now = os.clock()
+    if Config.Trigger_Delay > 0 and (now - lastTriggerShot) < (Config.Trigger_Delay / 1000) then
+        return
+    end
 
     -- Checar hold key (se definida, so atirar enquanto segura a tecla)
     local holdKey = Pandora.Flags["Trigger_HoldKey"]
@@ -213,35 +258,32 @@ local triggerConnection = RunService.Heartbeat:Connect(function()
         end
     end
 
-    -- Raycast do centro da tela para frente
-    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-    local ray = Camera:ViewportPointToRay(screenCenter.X, screenCenter.Y)
+    -- Atualizar filtro (ignora proprio personagem e pasta Ignored do Da Hood)
+    local ignoredFolder = workspace:FindFirstChild("Ignored")
+    if ignoredFolder then
+        triggerRayParams.FilterDescendantsInstances = {LocalPlayer.Character, ignoredFolder}
+    else
+        triggerRayParams.FilterDescendantsInstances = {LocalPlayer.Character}
+    end
 
-    local raycastParams = RaycastParams.new()
-    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
-    raycastParams.FilterDescendantsInstances = {LocalPlayer.Character}
-
-    local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, raycastParams)
+    -- Raycast na posicao exata do cursor / mira (funciona em 1a e 3a pessoa)
+    local mouseLoc = UserInputService:GetMouseLocation()
+    local ray = Camera:ViewportPointToRay(mouseLoc.X, mouseLoc.Y)
+    local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, triggerRayParams)
 
     if result and result.Instance then
         local hitChar = result.Instance:FindFirstAncestorOfClass("Model")
         if hitChar then
             local hitPlayer = Players:GetPlayerFromCharacter(hitChar)
-            if hitPlayer and isEnemy(hitPlayer) then
-                -- Disparar (simular clique do mouse)
-                triggerCooldown = true
-
-                -- Usar mouse1click se disponivel (funcao de executor)
-                if mouse1click then
-                    mouse1click()
-                elseif Input and Input.MouseButton1Click then
-                    Input.MouseButton1Click()
+            if not hitPlayer and hitChar.Parent then
+                local parentModel = hitChar.Parent:FindFirstAncestorOfClass("Model")
+                if parentModel then
+                    hitPlayer = Players:GetPlayerFromCharacter(parentModel)
                 end
-
-                -- Delay configuravel
-                task.delay(Config.Trigger_Delay / 1000, function()
-                    triggerCooldown = false
-                end)
+            end
+            if hitPlayer and isEnemy(hitPlayer) then
+                lastTriggerShot = now
+                fireTriggerClick()
             end
         end
     end
@@ -314,6 +356,94 @@ end
 
 -- Iniciar reach automaticamente
 startReach()
+
+---------------------------------------------------------------------
+-- AUTO BUY FULL ARMOR (Silent Click ao passar na armor)
+-- Da Hood e copias: "[Full Armor] - $3639"
+---------------------------------------------------------------------
+local armorPads = {}
+local lastArmorBuy = 0
+
+local function isFullArmorModel(model)
+    if not model or not model:IsA("Model") then return false end
+    local n = model.Name:lower()
+    if n == "[full armor] - $3639" or n:find("%[full armor%]") then
+        return true
+    end
+    return n:find("full armor") ~= nil and not n:find("medium") and not n:find("high")
+end
+
+local function tryRegisterArmor(model)
+    if not isFullArmorModel(model) then return end
+    local cd = model:FindFirstChildWhichIsA("ClickDetector", true)
+    local part = model.PrimaryPart or model:FindFirstChild("Head") or model:FindFirstChildWhichIsA("BasePart", true)
+    if cd and part then
+        armorPads[model] = { part = part, cd = cd }
+    end
+end
+
+-- Escanear lojas existentes uma vez
+do
+    local shopFolder = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    local searchRoot = shopFolder or workspace:FindFirstChild("Shop") or workspace
+    for _, inst in ipairs(searchRoot:GetDescendants()) do
+        if inst:IsA("Model") then
+            tryRegisterArmor(inst)
+        end
+    end
+    -- Fallback se nao estiver na pasta Shop padrao
+    if next(armorPads) == nil and searchRoot ~= workspace then
+        for _, inst in ipairs(workspace:GetDescendants()) do
+            if inst:IsA("Model") then
+                tryRegisterArmor(inst)
+            end
+        end
+    end
+end
+
+local armorAddedConn = workspace.DescendantAdded:Connect(function(desc)
+    if desc:IsA("Model") then
+        tryRegisterArmor(desc)
+    elseif desc:IsA("ClickDetector") or desc:IsA("BasePart") then
+        local model = desc:FindFirstAncestorOfClass("Model")
+        if model then
+            tryRegisterArmor(model)
+        end
+    end
+end)
+
+local armorRemovingConn = workspace.DescendantRemoving:Connect(function(desc)
+    if armorPads[desc] then
+        armorPads[desc] = nil
+    end
+end)
+
+local armorConnection = RunService.Heartbeat:Connect(function()
+    if not Config.Misc_AutoBuyArmor then return end
+    if not fireclickdetector then return end
+    if not localAlive() then return end
+
+    local now = os.clock()
+    if (now - lastArmorBuy) < 0.45 then return end
+
+    local localChar = LocalPlayer.Character
+    local hrp = localChar and localChar:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    for model, data in pairs(armorPads) do
+        if model.Parent and data.part.Parent and data.cd.Parent then
+            local cdMax = (data.cd.MaxActivationDistance and data.cd.MaxActivationDistance > 0) and data.cd.MaxActivationDistance or 10
+            local maxDist = math.min(10, cdMax)
+            if (hrp.Position - data.part.Position).Magnitude <= maxDist then
+                lastArmorBuy = now
+                pcall(fireclickdetector, data.cd)
+                break
+            end
+        else
+            armorPads[model] = nil
+        end
+    end
+end)
 
 ---------------------------------------------------------------------
 -- NOTIFICACAO DE INICIO
@@ -454,7 +584,7 @@ TriggerSection:AddSlider({
     Name = "Delay (ms)",
     Min = 0,
     Max = 500,
-    Value = 50,
+    Value = 0,
     Flag = "Trigger_Delay",
     Callback = function(val)
         Config.Trigger_Delay = val
@@ -471,7 +601,7 @@ TriggerSection:AddButton({
         Config.Aimbot_FOV        = 120
         Config.Aimbot_TargetPart = "Head"
         Config.Trigger_Enabled   = false
-        Config.Trigger_Delay     = 50
+        Config.Trigger_Delay     = 0
         Config.Melee_Reach       = 5
 
         -- Atualizar os elementos da UI para refletir o reset
@@ -482,7 +612,7 @@ TriggerSection:AddButton({
             if elems["Aimbot_Smoothness"]then elems["Aimbot_Smoothness"]:Set(0.20) end
             if elems["Aimbot_FOV"]       then elems["Aimbot_FOV"]:Set(120) end
             if elems["Trigger_Enabled"]  then elems["Trigger_Enabled"]:Set(false) end
-            if elems["Trigger_Delay"]    then elems["Trigger_Delay"]:Set(50) end
+            if elems["Trigger_Delay"]    then elems["Trigger_Delay"]:Set(0) end
             if elems["Melee_Reach"]      then elems["Melee_Reach"]:Set(5) end
         end)
 
@@ -537,9 +667,10 @@ MiscSection:AddButton({
     Name = "Destruir Menu",
     Callback = function()
         -- Parar todos os loops
-        Config.Aimbot_Enabled  = false
-        Config.Trigger_Enabled = false
-        Config.Melee_Reach     = 5
+        Config.Aimbot_Enabled    = false
+        Config.Trigger_Enabled   = false
+        Config.Melee_Reach       = 5
+        Config.Misc_AutoBuyArmor = false
 
         if aimbotConnection then
             aimbotConnection:Disconnect()
@@ -556,11 +687,39 @@ MiscSection:AddButton({
             reachConnection = nil
         end
 
+        if armorConnection then
+            armorConnection:Disconnect()
+            armorConnection = nil
+        end
+
+        if armorAddedConn then
+            armorAddedConn:Disconnect()
+            armorAddedConn = nil
+        end
+
+        if armorRemovingConn then
+            armorRemovingConn:Disconnect()
+            armorRemovingConn = nil
+        end
+
         if fovCircle then
             fovCircle:Remove()
             fovCircle = nil
         end
 
         Pandora:Unload()
+    end
+})
+
+local AutoBuySection = TabMisc:AddSection({
+    Name = "Auto Buy",
+    Side = "right"
+})
+
+AutoBuySection:AddToggle({
+    Name = "Auto Buy Full Armor",
+    Flag = "Misc_AutoBuyArmor",
+    Callback = function(val)
+        Config.Misc_AutoBuyArmor = val
     end
 })
